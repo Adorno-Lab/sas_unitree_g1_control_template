@@ -22,14 +22,17 @@
 */
 
 #pragma once
+#include <map>
 #include <memory>
 #include <string>
 #include <Eigen/Dense>
 #include <rclcpp/rclcpp.hpp>
+#include <sas_common/sas_object_client.hpp>
 #include <sas_core/sas_clock.hpp>
 #include <sas_core/sas_shutdown_signaler.hpp>
 #include <sas_robot_driver/sas_robot_driver_client.hpp>
 #include <sas_tools/sas_legged_robot_driver_client.hpp>
+#include "unitree_g1_kinematic_model.hpp"
 
 namespace control_template
 {
@@ -38,14 +41,18 @@ struct ControlTemplateConfiguration
 {
     double thread_sampling_time_sec;
     std::string legged_robot_prefix;  ///< e.g. "sas_g1/g1_1".
-    std::string limb_name;            ///< e.g. "left_arm".
+    std::string x_pelvis_prefix;      ///< The pose of the pelvis (read).
+    std::string x_left_arm_prefix;    ///< The frame of the left palm (sent).
+    std::string x_right_arm_prefix;   ///< The frame of the right palm (sent).
+    std::string limb_name;            ///< The limb that moves: "waist", "left_arm", or "right_arm".
     int joint_index;                  ///< The joint of the limb that moves.
     double amplitude;                 ///< rad.
     double frequency;                 ///< Hz.
 };
 
 /**
- * @brief The ControlTemplate class moves one joint of a limb of the G1 with a sine, in STANDING.
+ * @brief The ControlTemplate class moves one joint of a limb of the G1 with a sine, in STANDING, and sends
+ *        the pose of both palms to the scene.
  */
 class ControlTemplate
 {
@@ -56,11 +63,19 @@ private:
     sas::Clock clock_;
 
     std::unique_ptr<sas::LeggedRobotDriverClient> robot_client_;
-    std::unique_ptr<sas::RobotDriverClient> limb_client_;
+    std::map<std::string, std::unique_ptr<sas::RobotDriverClient>> limb_clients_;
+
+    sas::ObjectClient x_pelvis_client_;
+    sas::ObjectClient x_left_arm_client_;
+    sas::ObjectClient x_right_arm_client_;
+
+    UnitreeG1KinematicModel robot_model_;
 
     void _spin_and_sleep();
+    bool _robot_connected() const;
     void _wait_for_robot();
     void _set_mode(const sas::LeggedRobotDriver::HIGH_LEVEL_MODE& mode);
+    void _send_arm_poses();
     Eigen::VectorXd _compute_target(const Eigen::VectorXd& q_initial, const double& t) const;
 
 public:

@@ -19,16 +19,19 @@ find_package(sas_common REQUIRED)
 find_package(sas_robot_driver REQUIRED)
 find_package(sas_tools REQUIRED)
 find_package(sas_legged_msgs REQUIRED)
+find_package(unitree_kinematics REQUIRED)
 
 
 ##### CPP BINARY #####
 add_executable(control_template_node
     src/control_template_node.cpp
     src/control_template.cpp
+    src/unitree_g1_kinematic_model.cpp
     )
 target_link_libraries(control_template_node
     dqrobotics
     Eigen3::Eigen
+    unitree_kinematics::unitree_kinematics
     )
 ament_target_dependencies(control_template_node
     rclcpp

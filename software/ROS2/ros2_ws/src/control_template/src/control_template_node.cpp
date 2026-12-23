@@ -53,6 +53,9 @@ int main(int argc, char** argv)
         control_template::ControlTemplateConfiguration configuration;
         sas::get_ros_parameter(node, "thread_sampling_time_sec", configuration.thread_sampling_time_sec);
         sas::get_ros_parameter(node, "legged_robot_prefix", configuration.legged_robot_prefix);
+        sas::get_ros_parameter(node, "x_pelvis_prefix", configuration.x_pelvis_prefix);
+        sas::get_ros_parameter(node, "x_left_arm_prefix", configuration.x_left_arm_prefix);
+        sas::get_ros_parameter(node, "x_right_arm_prefix", configuration.x_right_arm_prefix);
         sas::get_ros_parameter(node, "limb_name", configuration.limb_name);
         sas::get_ros_parameter(node, "joint_index", configuration.joint_index);
         sas::get_ros_parameter(node, "amplitude", configuration.amplitude);

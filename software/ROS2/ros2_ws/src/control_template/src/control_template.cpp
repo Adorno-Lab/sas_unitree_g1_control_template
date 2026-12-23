@@ -38,13 +38,21 @@ ControlTemplate::ControlTemplate(const std::shared_ptr<rclcpp::Node> &node,
     node_(node),
     configuration_(configuration),
     shutdown_signaler_(shutdown_signaler),
-    clock_(configuration.thread_sampling_time_sec)
+    clock_(configuration.thread_sampling_time_sec),
+    x_pelvis_client_(node, configuration.x_pelvis_prefix),
+    x_left_arm_client_(node, configuration.x_left_arm_prefix),
+    x_right_arm_client_(node, configuration.x_right_arm_prefix)
 {
     // The watchdog is triggered by another node.
-    const std::vector<MODE_BLACKLIST_FLAG> blacklist{MODE_BLACKLIST_FLAG::WATCHDOG_CONTROL};
-    robot_client_ = std::make_unique<sas::LeggedRobotDriverClient>(node_, configuration_.legged_robot_prefix, blacklist);
-    limb_client_ = std::make_unique<sas::RobotDriverClient>(
-        node_, configuration_.legged_robot_prefix + "/" + configuration_.limb_name, blacklist);
+    const std::vector<MODE_BLACKLIST_FLAG> control{MODE_BLACKLIST_FLAG::WATCHDOG_CONTROL};
+    const std::vector<MODE_BLACKLIST_FLAG> read_only{MODE_BLACKLIST_FLAG::WATCHDOG_CONTROL, MODE_BLACKLIST_FLAG::JOINT_CONTROL};
+    robot_client_ = std::make_unique<sas::LeggedRobotDriverClient>(node_, configuration_.legged_robot_prefix, control);
+    for (const std::string limb_name : {"waist", "left_arm", "right_arm"})
+        limb_clients_[limb_name] = std::make_unique<sas::RobotDriverClient>(
+            node_, configuration_.legged_robot_prefix + "/" + limb_name,
+            limb_name == configuration_.limb_name ? control : read_only);
+    if (!limb_clients_.contains(configuration_.limb_name))
+        throw std::invalid_argument("ControlTemplate: limb_name must be waist, left_arm, or right_arm.");
 }
 
 void ControlTemplate::_spin_and_sleep()
@@ -53,10 +61,18 @@ void ControlTemplate::_spin_and_sleep()
     clock_.update_and_sleep();
 }
 
+bool ControlTemplate::_robot_connected() const
+{
+    for (const auto& [limb_name, limb_client] : limb_clients_)
+        if (!limb_client->is_enabled())
+            return false;
+    return robot_client_->is_enabled() && x_pelvis_client_.is_enabled();
+}
+
 void ControlTemplate::_wait_for_robot()
 {
     RCLCPP_INFO_STREAM(node_->get_logger(), "::Waiting for the robot " << configuration_.legged_robot_prefix << ".");
-    while (!shutdown_signaler_->should_shutdown() && (!robot_client_->is_enabled() || !limb_client_->is_enabled()))
+    while (!shutdown_signaler_->should_shutdown() && !_robot_connected())
         _spin_and_sleep();
 }
 
@@ -76,12 +92,20 @@ void ControlTemplate::_set_mode(const HIGH_LEVEL_MODE &mode)
     }
 }
 
+void ControlTemplate::_send_arm_poses()
+{
+    const Eigen::VectorXd q_waist = limb_clients_.at("waist")->get_joint_positions();
+    robot_model_.set_pelvis_pose(x_pelvis_client_.get_pose());
+    x_left_arm_client_.send_pose(robot_model_.fkm_left_arm(q_waist, limb_clients_.at("left_arm")->get_joint_positions()));
+    x_right_arm_client_.send_pose(robot_model_.fkm_right_arm(q_waist, limb_clients_.at("right_arm")->get_joint_positions()));
+}
+
 Eigen::VectorXd ControlTemplate::_compute_target(const Eigen::VectorXd &q_initial, const double &t) const
 {
     Eigen::VectorXd q_target = q_initial;
     q_target(configuration_.joint_index) += configuration_.amplitude*std::sin(2.0*M_PI*configuration_.frequency*t);
 
-    const auto [q_min, q_max] = limb_client_->get_joint_limits();
+    const auto [q_min, q_max] = limb_clients_.at(configuration_.limb_name)->get_joint_limits();
     return q_target.cwiseMax(q_min).cwiseMin(q_max);
 }
 
@@ -92,7 +116,8 @@ void ControlTemplate::control_loop()
     if (shutdown_signaler_->should_shutdown())
         return;
 
-    const Eigen::VectorXd q_initial = limb_client_->get_joint_positions();
+    const auto& limb_client = limb_clients_.at(configuration_.limb_name);
+    const Eigen::VectorXd q_initial = limb_client->get_joint_positions();
     if (configuration_.joint_index < 0 || configuration_.joint_index >= q_initial.size())
         throw std::runtime_error("ControlTemplate: joint_index is out of range for " + configuration_.limb_name + ".");
 
@@ -102,12 +127,13 @@ void ControlTemplate::control_loop()
     const double t_initial = clock_.get_elapsed_time_sec();
     while (!shutdown_signaler_->should_shutdown())
     {
-        const Eigen::VectorXd q = limb_client_->get_joint_positions();
+        const Eigen::VectorXd q = limb_client->get_joint_positions();
         const DQ_robotics::DQ r = robot_client_->get_orientation();
 
         const Eigen::VectorXd q_target = _compute_target(q_initial, clock_.get_elapsed_time_sec() - t_initial);
         if (robot_client_->is_limb_commandable(configuration_.limb_name))
-            limb_client_->send_target_joint_positions(q_target);
+            limb_client->send_target_joint_positions(q_target);
+        _send_arm_poses();
 
         RCLCPP_INFO_STREAM_THROTTLE(node_->get_logger(), *node_->get_clock(), 2000,
                                     "::" << configuration_.limb_name << " q = " << q.transpose() << ", base orientation = " << r);
