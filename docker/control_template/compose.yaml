@@ -1,0 +1,49 @@
+# From this folder (xhost +local:root if the X server refuses the connection):
+#   docker compose up --build
+# Do not run the real drivers at the same time, on the same ROS_DOMAIN_ID.
+services:
+  coppeliasim:
+    image: sas_unitree_g1_control_template_coppeliasim
+    build:
+      context: ../..
+      dockerfile: docker/control_template/Dockerfile
+      target: coppeliasim
+    environment:
+      DISPLAY: $DISPLAY
+      XAUTHORITY: /root/.Xauthority
+      QT_X11_NO_MITSHM: 1
+      ROS_DOMAIN_ID: 77
+      G1_SCENE_MODE: simulation
+    privileged: true # Needed for some gpu configurations.
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - ${XAUTHORITY:-~/.Xauthority}:/root/.Xauthority:ro
+      - ../../scenes:/app/scenes
+    network_mode: "host"
+    ipc: "host"
+    stdin_open: true
+    tty: true
+    command: /bin/bash -c "
+            $${COPPELIASIM_PATH}/coppeliaSim.sh -s0 /app/scenes/unitree_g1_revo2_ros2.ttt"
+
+  controller:
+    image: sas_unitree_g1_control_template
+    build:
+      context: ../..
+      dockerfile: docker/control_template/Dockerfile
+      target: control_template
+    depends_on:
+      - coppeliasim
+    environment:
+      ROS_DOMAIN_ID: 77
+      TINI_KILL_PROCESS_GROUP: 1
+    network_mode: "host"
+    ipc: "host"
+    stdin_open: true
+    tty: true
+    # SIGINT, as Ctrl+C: the controller requests IDLE before it stops.
+    init: true
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    command: /bin/bash -c "
+            exec ros2 launch control_template control_template_launch.py"
